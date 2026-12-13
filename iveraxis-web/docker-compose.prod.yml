@@ -1,0 +1,34 @@
+# Production overlay: docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile zap up -d --build
+services:
+  web:
+    ports: []  # only exposed internally to Caddy
+    environment:
+      NEXT_PUBLIC_SECURITY_EMAIL: ${SECURITY_EMAIL:-security@iveraxis.com}
+
+  backend:
+    environment:
+      COOKIE_SECURE: "1"
+      TRUST_PROXY: "1"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+    networks: [egress]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

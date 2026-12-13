@@ -1,0 +1,16 @@
+fastapi==0.115.6
+uvicorn==0.34.0
+python-dotenv==1.0.1
+sqlalchemy==2.0.36
+alembic==1.14.0
+argon2-cffi==23.1.0
+pydantic[email]==2.10.4
+httpx==0.28.1
+pytest==8.3.4
+dnspython==2.7.0
+psycopg[binary]==3.2.3
+pyotp==2.9.0
+segno==1.6.1
+fpdf2==2.8.1
+sentry-sdk[fastapi]==2.19.2
+redis==5.2.1

@@ -1,0 +1,117 @@
+# Full stack: docker compose up --build
+# With OWASP ZAP:   docker compose --profile zap up --build   (set ZAP_URL and ZAP_API_KEY in .env first)
+name: iveraxis
+
+x-hardened: &hardened
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend-env: &backend-env
+  DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://iveraxis:${POSTGRES_PASSWORD:-devpassword}@postgres:5432/iveraxis}
+  FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  MAIL_FROM: ${MAIL_FROM:-Iveraxis <onboarding@resend.dev>}
+  SECURITY_EMAIL: ${SECURITY_EMAIL:-security@iveraxis.com}
+  CONTACT_TO: ${CONTACT_TO:-}
+  ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+  COOKIE_SECURE: ${COOKIE_SECURE:-0}
+  TRUST_PROXY: ${TRUST_PROXY:-0}
+  MAX_ASSETS: ${MAX_ASSETS:-1}
+  MAX_CONCURRENT_SCANS: ${MAX_CONCURRENT_SCANS:-1}
+  SUPABASE_URL: ${SUPABASE_URL:-}
+  SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+  SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
+  SUPABASE_REPORTS_BUCKET: ${SUPABASE_REPORTS_BUCKET:-iveraxis-reports}
+  REDIS_URL: ${REDIS_URL:-}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+  TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+  RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+  RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+  RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: iveraxis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devpassword}
+      POSTGRES_DB: iveraxis
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iveraxis"]
+      interval: 5s
+      retries: 12
+    networks: [internal]
+    logging: *logging
+    mem_limit: 256m
+
+  backend:
+    <<: *hardened
+    build: ./backend
+    environment: *backend-env
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      retries: 12
+    networks: [internal, egress]
+    logging: *logging
+    mem_limit: 384m
+
+  worker:
+    <<: *hardened
+    build: ./backend
+    command: ["python", "-m", "scanner.worker"]
+    environment:
+      <<: *backend-env
+      ZAP_URL: ${ZAP_URL:-}
+      ZAP_API_KEY: ${ZAP_API_KEY:-}
+    depends_on:
+      backend: { condition: service_healthy }
+    networks: [internal, egress, scan]
+    logging: *logging
+    mem_limit: 512m
+    cpus: 1
+
+  web:
+    build:
+      context: .
+      args:
+        BACKEND_URL: http://backend:8000
+    ports: ["3000:3000"]
+    depends_on:
+      backend: { condition: service_healthy }
+    networks: [internal, egress]
+    logging: *logging
+    mem_limit: 384m
+
+  zap:
+    profiles: [zap]
+    image: zaproxy/zap-stable
+    environment:
+      ZAP_API_KEY: ${ZAP_API_KEY:-}
+    # refuses to start without a key, because ZAP with an empty key would accept anyone on its network
+    entrypoint: ["sh", "-c", "[ -n \"$$ZAP_API_KEY\" ] || { echo 'Set ZAP_API_KEY in .env'; exit 1; }; exec zap.sh -daemon -host 0.0.0.0 -port 8090 -config \"api.key=$$ZAP_API_KEY\" -config 'api.addrs.addr.name=.*' -config api.addrs.addr.regex=true"]
+    networks: [scan, egress]
+    logging: *logging
+    mem_limit: 1g
+
+networks:
+  internal: { internal: true }
+  egress: {}
+  scan: { internal: true }
+
+volumes:
+  pgdata:
